@@ -1,0 +1,41 @@
+[project]
+name = "finance-manager"
+version = "1.0.0"
+description = "Local-first personal finance manager"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+    "sqlalchemy>=2.0.36",
+    "alembic>=1.14",
+    "pydantic>=2.9",
+    "python-multipart>=0.0.18",
+    "httpx>=0.28",
+    "pymupdf>=1.25",
+    "pdfplumber>=0.11",
+    "pypdf>=5.1",
+    "openpyxl>=3.1.5",
+    "xlrd>=2.0.1",
+    "rapidocr-onnxruntime>=1.4.4",
+    "pillow>=11.0",
+    "numpy>=1.26",
+    "cryptography>=44.0",
+    "reportlab>=4.2",
+    "python-dateutil>=2.9",
+    "rapidfuzz>=3.10",
+    "sqlcipher3-wheels>=0.5.4",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-timeout>=2.3",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+timeout = 300
+filterwarnings = ["ignore::DeprecationWarning"]
