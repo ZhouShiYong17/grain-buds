@@ -1,8 +1,8 @@
-# 小满 · Xiaoman
+# 小满 · Grain Buds
 
-Xiaoman is a Windows desktop application for reconciling personal bank and credit card statements. It runs a local web server and opens in your browser. Import statements, review uncertain classifications and track spending, investments and net worth. The interface supports English and Chinese.
+Grain Buds is a Windows desktop application for reconciling personal bank and credit card statements. It runs a local web server and opens in your browser. Import statements, review uncertain classifications and track spending, investments and net worth. The interface supports English and Chinese.
 
-**Why Xiaoman?** Xiaoman (小满, “Grain Buds”) is the Chinese solar term when grains begin to fill. We chose it because financial well-being grows much the same way, one small habit at a time.
+**Why Grain Buds?** The name comes from 小满 (Xiǎomǎn), the Chinese solar term when grains begin to fill. We chose it because financial well-being grows much the same way, one small habit at a time.
 
 ## Install on Windows
 
