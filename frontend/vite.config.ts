@@ -21,7 +21,7 @@ export default defineConfig({
         manualChunks: {
           echarts: ["echarts"],
           react: ["react", "react-dom", "react-router"],
-          vendor: ["@tanstack/react-query", "@tanstack/react-table", "radix-ui", "sonner", "cmdk", "zod", "react-hook-form"],
+          vendor: ["@tanstack/react-query", "@tanstack/react-table", "radix-ui", "sonner", "cmdk", "react-hook-form"],
         },
       },
     },
