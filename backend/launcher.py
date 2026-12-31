@@ -21,7 +21,9 @@ def ready():
                 health=client.get("/api/health").raise_for_status().json()
                 if health["database"] and health["worker"]:
                     if not os.getenv("FM_NO_BROWSER"):
-                        webbrowser.open_new_tab(str(client.base_url))
+                        session=client.get("/api/session").raise_for_status().json()
+                        setup="" if session["passkey_registered"] else f"#setup={rt['setup_key']}"
+                        webbrowser.open_new_tab(f"http://{paths.APP_HOST}:{int(rt['port'])}/{setup}")
                     return
         time.sleep(.5)
     notify("Startup timed out. Check the application logs or run Repair Finance Manager.",True)
@@ -40,10 +42,11 @@ def main(action):
     if action=="backup":
         if rt:
             with client_for(rt) as client:
-                session=client.get("/api/session").raise_for_status().json()
-                if session["locked"] or session["demo"]:
+                health=client.get("/api/health").raise_for_status().json()
+                response=client.post("/api/backups",headers={"X-FM-Shutdown":rt["shutdown_key"]},json={}) if health["environment"]=="personal" else None
+                if response is None or response.status_code==423:
                     raise RuntimeError("Unlock Finance Manager and exit demo mode before backup.")
-                result=client.post("/api/backups",headers={"X-FM-Token":session["token"]},json={}).raise_for_status().json()
+                result=response.raise_for_status().json()
         else:
             from app import db
             from app.services.backup import create_local_snapshot

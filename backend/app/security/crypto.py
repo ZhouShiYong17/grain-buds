@@ -17,7 +17,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
-from app.paths import keys_dir
+from app.paths import env_dir, keys_dir
 from app.security import dpapi
 
 FILE_MAGIC = b"FMENC1"
@@ -27,8 +27,26 @@ _key_cache: dict[str, bytes] = {}
 _key_lock = threading.Lock()
 
 
+class MissingKeyError(ValueError):
+    """Encrypted data exists but its key file does not."""
+
+
+def _require_no_data(env: str, purpose: str, path: Path) -> None:
+    """A new key cannot open existing data, and having one in place hides that the real key is missing."""
+    d = env_dir(env)
+    db_file = d / "finance.db"
+    if purpose == "db":
+        orphaned = (db_file.exists() and db_file.stat().st_size > 0) or any((d / "backups").glob("*.fmdb"))
+    else:
+        orphaned = any((d / "statements").glob("*.bin"))
+    if orphaned:
+        raise MissingKeyError(f"The key file {path} is missing, so your {env} data cannot be opened. Nothing was changed. "
+                              "Put the original key file back from a copy of FinanceData. Without it, move the FinanceData "
+                              "folder aside, start again and restore a portable backup.")
+
+
 def get_key(env: str, purpose: str) -> bytes:
-    """Return (creating on first use) the 32-byte key for env/purpose."""
+    """Return the 32-byte key for env/purpose, creating it only while there is no data it would have to open."""
     name = f"{env}.{purpose}"
     with _key_lock:
         if name in _key_cache:
@@ -37,6 +55,7 @@ def get_key(env: str, purpose: str) -> bytes:
         if path.exists():
             key = dpapi.unprotect(path.read_bytes(), _ENTROPY)
         else:
+            _require_no_data(env, purpose, path)
             key = secrets.token_bytes(32)
             tmp = path.with_suffix(".tmp")
             tmp.write_bytes(dpapi.protect(key, _ENTROPY))

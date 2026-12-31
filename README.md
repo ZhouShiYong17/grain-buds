@@ -9,7 +9,7 @@ Grain Buds is a Windows desktop application for reconciling personal bank and cr
 1. Install [Node.js](https://nodejs.org/) (22.12 or later in the 22.x line, or a newer supported LTS) with npm, and [uv](https://docs.astral.sh/uv/getting-started/installation/) for Python. Open a new PowerShell window and check `node --version`, `npm.cmd --version` and `uv --version`.
 2. Download the repository using **Code → Download ZIP** and extract it, or clone it using Git. Choose a writable local folder where you want to keep the application and its data.
 3. Double-click **Repair Finance Manager.bat** for the first installation. It downloads Python 3.12 and locked Python dependencies, installs frontend dependencies, builds the interface and launches the application. Internet access is required for setup.
-4. For subsequent launches, double-click **Start Finance Manager.bat**. The launcher opens the correct local URL in your default browser. The usual address is `http://127.0.0.1:8765/`.
+4. For subsequent launches, double-click **Start Finance Manager.bat**. The launcher opens the correct local URL in your default browser. The usual address is `http://grainbuds.localhost:8765/`. Create a passkey the first time and use it to sign in after that.
 5. Use **Stop Finance Manager.bat** when finished. Closing the browser tab leaves the local service running.
 
 ## Try a fictional ledger first
@@ -21,6 +21,15 @@ Select demo mode on the welcome screen to explore a populated ledger. Change the
 ```
 
 Open the generated `samples/README.md` for file descriptions and test PDF passwords. The generator produces fictional statements, including scanned pages, password-protected PDFs, spreadsheets and examples with deliberate discrepancies.
+
+## Sign in with a passkey
+
+The first launch asks you to create a passkey with Windows Hello, a phone or a security key. After that, the local service returns ledger data only to a browser tab that has signed in with it. You sign in again in a new tab, after a restart, after **Lock now** and after the inactivity period in Application Settings.
+
+- **When updating from an older version,** open the application and use **Start Finance Manager.bat** as usual and create the passkey when asked. The first passkey can only be created from the page the launcher opens, so another program cannot register its own first.
+- **Sensitive actions ask again.** Exports, original-file and backup downloads, restores, deleting backups or all data, and changes to passkeys or the app password need a passkey check from the last five minutes.
+- **Add a second passkey** under **Settings → Privacy & security** in case you lose the first. The optional app password is a separate, additional step.
+- **What it covers.** The passkey guards the running application. It does not change how files are encrypted: FinanceData is protected by your Windows account, so a malicious program running as you could still read the keys and database from disk.
 
 ## Import and reconcile a statement
 
@@ -64,7 +73,7 @@ The document-layout request uses structural markers. Original PDF files and PDF 
 **FinanceData** holds the working ledger, encryption keys, retained statements and backups. Keep it private. Use Application Settings to configure an app password. Choose your statement retention setting before importing if you want to keep originals for later reprocessing.
 
 - **Same Windows account.** With the personal ledger unlocked, run **Backup Finance Manager.bat** for a local snapshot. Its protection depends on the Windows user keys.
-- **Another computer or Windows account.** Use **Data Management → Portable encrypted backup**, include originals if needed and store the backup and its password securely. The password is required for recovery.
+- **Another computer or Windows account.** Use **Data Management → Portable encrypted backup**, include originals if needed and store the backup and its password securely. The password is required for recovery. Passkeys and the app password are not included: set them up on the new installation.
 - **Restore.** Select the backup in Data Management, check it and perform a test restore. Verify balances and transaction counts before replacing the current ledger. Back up the current ledger first.
 - **Update.** Make a portable backup, stop the service, update the application source in place and run Repair to install dependencies and rebuild. Preserve the existing FinanceData directory throughout.
 
@@ -74,6 +83,10 @@ The document-layout request uses structural markers. Original PDF files and PDF 
 | --- | --- |
 | First launch fails or the web application is missing | Confirm uv and npm are on PATH in a new terminal. Run Repair and read the first failing installation or build step. |
 | Default URL does not open | Start the app again and use the URL opened by the launcher. Another process can occupy the default port. |
+| Passkey is lost | Stop the application, delete only `FinanceData\keys\passkeys.bin`, start again with Start Finance Manager.bat and create a new passkey. Never delete the `.key` files in that folder: they decrypt your ledger. |
+| App password is forgotten | It cannot be recovered. Stop the application, move the `FinanceData` folder aside without deleting it, start again and restore a portable backup. |
+| Passkey prompt does not appear | Use the `http://grainbuds.localhost` address in a current version of Edge, Chrome or Firefox. |
+| "The key file … is missing" | Put the original file back into `FinanceData\keys` from a copy of the folder. Without it, only a portable backup can bring the data back. |
 | Wrong month or apparently missing transactions | Check demo mode, selected month, account filters, import status and statement coverage. |
 | PDF imports with missing rows | Compare the extracted records with the PDF. Scans, mixed image/text pages and unfamiliar tables can require review. Use a bank CSV export if available and check for duplicates. |
 | Import is waiting for a password or mapping | Reopen the job and supply the requested password or verify spreadsheet columns. |
@@ -91,5 +104,7 @@ Set-Location frontend
 npm.cmd run typecheck
 npm.cmd run build
 ```
+
+When using the Vite dev server, set `FM_DEV_ORIGIN=http://grainbuds.localhost:5173` for the backend so that it accepts passkeys from that address.
 
 The included tests use generated inputs and temporary ledgers. Keep financial exports, local databases, private statements and encryption keys outside any contribution.

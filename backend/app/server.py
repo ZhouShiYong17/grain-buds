@@ -1,8 +1,9 @@
-"""Process entry point: binds 127.0.0.1 only, picks a free port, enforces a single instance,
+"""Process entry point: binds the loopback interface only, picks a free port, enforces a single instance,
 writes runtime.json (port/pid/shutdown key) for the launcher, and shuts down gracefully."""
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import secrets
@@ -23,18 +24,37 @@ def _ensure_streams() -> None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
 
 
-def reserve_listener(preferred: int | None) -> socket.socket:
-    """Hold the loopback port until Uvicorn takes it, including during database startup."""
+def _bind(family: int, host: str, port: int) -> socket.socket:
+    listener = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        if family == socket.AF_INET6:
+            listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        listener.bind((host, port))
+        return listener
+    except OSError:
+        listener.close()
+        raise
+
+
+def reserve_listeners(preferred: int | None) -> list[socket.socket]:
+    """Hold the loopback port until Uvicorn takes it, including during database startup.
+
+    Browsers resolve APP_HOST to ::1 as well as 127.0.0.1, so both are held. Otherwise another program could
+    answer on the same origin and collect the passkey response."""
     candidates = ([preferred] if preferred else []) + list(PORT_RANGE)
     for port in dict.fromkeys(candidates):
-        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            listener.bind(("127.0.0.1", port))
-            return listener
+            v4 = _bind(socket.AF_INET, "127.0.0.1", port)
         except OSError:
-            listener.close()
+            continue
+        try:
+            return [v4, _bind(socket.AF_INET6, "::1", port)]
+        except OSError as exc:
+            if exc.errno in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT):
+                return [v4]  # IPv6 is disabled on this computer
+            v4.close()
     raise RuntimeError("No free local port between 8765 and 8799")
 
 
@@ -90,28 +110,37 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     from app.paths import runtime_file
-    with reserve_listener(args.port) as listener:
-        return _serve(listener, runtime_file(), args.verbose)
+    listeners = reserve_listeners(args.port)
+    try:
+        return _serve(listeners, runtime_file(), args.verbose)
+    finally:
+        for listener in listeners:
+            listener.close()
 
 
-def _serve(listener: socket.socket, rf: Path, verbose: bool) -> int:
-    port = listener.getsockname()[1]
+def _serve(listeners: list[socket.socket], rf: Path, verbose: bool) -> int:
+    port = listeners[0].getsockname()[1]
     shutdown_key = secrets.token_urlsafe(24)
     os.environ["FM_SHUTDOWN_KEY"] = shutdown_key
+    setup_key = secrets.token_urlsafe(24)  # lets only the page opened by the launcher create the first passkey
+    os.environ["FM_SETUP_KEY"] = setup_key
 
     import uvicorn
 
+    from app import db
     from app.main import app, configure_logging
+    from app.paths import APP_HOST
     configure_logging(verbose)
+    db.init()  # fail here, where the launcher can show the reason; inside Uvicorn it would only reach the log
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None, access_log=False, proxy_headers=False,
                             server_header=False, date_header=False, timeout_graceful_shutdown=8, ws="none")
     server = uvicorn.Server(config)
     app.state.uvicorn_server = server
-    url = f"http://127.0.0.1:{port}/"
+    url = f"http://{APP_HOST}:{port}/"
     rf.write_text(json.dumps({"pid": os.getpid(), "port": port, "url": url, "started_at": time.time(),
-                              "shutdown_key": shutdown_key, "executable": sys.executable}), "utf-8")
+                              "shutdown_key": shutdown_key, "setup_key": setup_key, "executable": sys.executable}), "utf-8")
     try:
-        server.run(sockets=[listener])
+        server.run(sockets=listeners)
     finally:
         try:
             cur = read_runtime()

@@ -274,20 +274,15 @@ export function AccountFilter() {
 }
 
 function TopBar({ onMenu, onSearch }: { onMenu: () => void; onSearch: () => void }) {
-  const { theme, setTheme, lang, setLang, privacy, setPrivacy, session, setLocked } = useApp();
+  const { theme, setTheme, lang, setLang, privacy, setPrivacy } = useApp();
   const t = useT();
   const nav = useNavigate();
   const jobs = useQuery({ queryKey: ["jobs-active"], queryFn: () => api.get<any[]>("/api/imports/jobs", { active: true }), refetchInterval: 4000 });
   const running = (jobs.data || []).filter((j) => j.status === "queued" || j.status === "running").length;
   const waiting = (jobs.data || []).filter((j) => j.status === "awaiting_password" || j.status === "awaiting_input").length;
   const lockNow = async () => {
-    if (!session?.lock_configured) {
-      toast.info(t("Set an app lock password in Settings → Privacy first.", "请先在 设置 → 隐私 中设置应用锁密码。"));
-      nav("/settings#privacy");
-      return;
-    }
     await api.post("/api/lock");
-    setLocked(true);
+    window.location.reload();
   };
   return (
     <header className="flex h-16 shrink-0 items-center gap-2 px-3 md:px-5">

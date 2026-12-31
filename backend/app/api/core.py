@@ -7,7 +7,7 @@ import io
 from datetime import date
 from decimal import Decimal
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
@@ -48,11 +48,14 @@ def health():
 
 
 @router.get("/session")
-def session_info(s: Session = Depends(get_session)):
-    from app.main import SESSION_TOKEN, lock_state
+def session_info(request: Request, s: Session = Depends(get_session)):
+    from app.main import lock_state, signed_in
+    from app.security import passkeys
+    if not signed_in(request):
+        return {"authenticated": False, "passkey_registered": passkeys.has_passkeys(), "version": APP_VERSION}
     env = db.get_env()
     g = get_section(s, "general")
-    return {"token": SESSION_TOKEN, "locked": lock_state.is_locked(), "environment": env.name, "demo": env.name == "demo",
+    return {"authenticated": True, "locked": lock_state.is_locked(), "environment": env.name, "demo": env.name == "demo",
             "version": APP_VERSION, "onboarding": get_section(s, "onboarding"), "language": g.get("language", "en"),
             "theme": g.get("theme", "system"), "privacy": {k: v for k, v in get_section(s, "privacy").items()
                                                           if k != "lock_password_hash"},
@@ -75,8 +78,11 @@ def unlock(body: dict = Body(...), s: Session = Depends(get_session)):
 
 @router.post("/lock")
 def lock_now():
+    """Sign out everywhere. The optional app password is asked for again as well."""
     from app.main import lock_state
+    from app.security import passkeys
     lock_state.lock_now()
+    passkeys.end_sessions()
     return {"locked": True}
 
 

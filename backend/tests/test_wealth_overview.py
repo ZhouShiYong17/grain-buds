@@ -14,8 +14,9 @@ os.environ["FM_DISABLE_AI_RUNTIME"] = "1"
 @pytest.fixture
 def client(env):
     from app.main import create_app
+    from app.security import passkeys
     with TestClient(create_app(), base_url="http://127.0.0.1:8765") as c:
-        c.headers["X-FM-Token"] = c.get("/api/session").json()["token"]
+        c.headers["X-FM-Token"] = passkeys.new_session()
         yield c
 
 

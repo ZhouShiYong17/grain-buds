@@ -1,4 +1,4 @@
-/* Root: session bootstrap, lock screen, onboarding, routes. */
+/* Root: session bootstrap, passkey sign-in, lock screen, onboarding, routes. */
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { Lock, ShieldCheck } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
@@ -8,9 +8,10 @@ import { ErrorState, LoadingBlock } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Card, Input } from "@/components/ui/core";
 import { ConfirmProvider, TooltipProvider } from "@/components/ui/overlays";
-import { api, setLockHandler, setToken } from "@/lib/api";
-import { AppProvider, useApp, useT, type Session } from "@/lib/store";
+import { api, setLockHandler, setSignedOutHandler } from "@/lib/api";
+import { AppProvider, useApp, useT, type Session, type SignedOut } from "@/lib/store";
 import { Onboarding } from "./Onboarding";
+import { PasskeyScreen } from "./PasskeyScreen";
 import { Shell } from "./Shell";
 
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
@@ -68,28 +69,38 @@ function ThemedToaster() {
 function Root() {
   const { session, setSession, locked, setLocked, setLang, setTheme } = useApp();
   const [error, setError] = useState<unknown>(null);
+  const [signedOut, setSignedOut] = useState<SignedOut | null>(null);
   const qcl = useQueryClient();
   const load = useCallback(async () => {
     try {
-      const s = await api.get<Session>("/api/session");
-      setToken(s.token);
-      setSession(s);
-      setLocked(s.locked);
+      const s = await api.get<Session | SignedOut>("/api/session");
+      if (s.authenticated) {
+        setSession(s);
+        setLocked(s.locked);
+        setSignedOut(null);
+      } else {
+        setSignedOut(s);
+        qcl.clear(); // drop ledger data already loaded into this tab
+      }
       setError(null);
     } catch (e) {
       setError(e);
     }
-  }, [setSession, setLocked]);
+  }, [setSession, setLocked, qcl]);
 
   useEffect(() => {
     setLockHandler(() => setLocked(true));
+    setSignedOutHandler(() => {
+      setSignedOut({ authenticated: false, passkey_registered: true });
+      qcl.clear();
+    });
     load();
-  }, [load, setLocked]);
+  }, [load, setLocked, qcl]);
 
-  // Throttled activity ping keeps the optional inactivity lock from firing while the user is working.
+  // Throttled activity ping keeps the inactivity timeout from firing while the user is working.
   const last = useRef(0);
   useEffect(() => {
-    if (!session?.lock_configured) return;
+    if (!session || signedOut) return;
     const fn = () => {
       const now = Date.now();
       if (now - last.current > 60_000 && !locked) {
@@ -101,8 +112,9 @@ function Root() {
     window.addEventListener("keydown", fn);
     const poll = setInterval(async () => {
       try {
-        const s = await api.get<Session>("/api/session");
-        if (s.locked) setLocked(true);
+        const s = await api.get<Session | SignedOut>("/api/session");
+        if (!s.authenticated) await load();
+        else if (s.locked) setLocked(true);
       } catch { /* ignore */ }
     }, 30_000);
     return () => {
@@ -110,9 +122,10 @@ function Root() {
       window.removeEventListener("keydown", fn);
       clearInterval(poll);
     };
-  }, [session?.lock_configured, locked, setLocked]);
+  }, [session, signedOut, locked, setLocked, load]);
 
   if (error) return <div className="flex h-full items-center justify-center"><ErrorState error={error} onRetry={load} /></div>;
+  if (signedOut) return <PasskeyScreen registered={signedOut.passkey_registered} onDone={load} />;
   if (!session) return <Splash />;
   if (locked) return <LockScreen onUnlocked={() => { setLocked(false); qcl.invalidateQueries(); }} />;
   if (!session.onboarding?.completed && session.environment === "personal") {
@@ -192,7 +205,7 @@ function LockScreen({ onUnlocked }: { onUnlocked: () => void }) {
           {err && <p className="text-[13px] text-danger" role="alert">{err}</p>}
           <Button type="submit" variant="primary" className="w-full" loading={busy} disabled={!pw}>{t("Unlock", "解锁")}</Button>
         </form>
-        <p className="mt-4 flex items-center gap-1.5 text-[11.5px] text-fg-3"><ShieldCheck className="size-3.5" />{t("Forgot it? Disable the lock by restoring a backup — passwords cannot be recovered.", "忘记密码？可通过恢复备份解除锁定 — 密码无法找回。")}</p>
+        <p className="mt-4 flex items-center gap-1.5 text-[11.5px] text-fg-3"><ShieldCheck className="size-3.5" />{t("Forgot it? It can't be recovered. See Troubleshooting in the README.", "忘记密码？密码无法找回，请参阅 README 的疑难解答部分。")}</p>
       </Card>
     </div>
   );

@@ -1,8 +1,8 @@
 ﻿/* Application settings: display, privacy and app lock, financial reporting policy, classification, storage and automatic
    backups, dashboard layout. Each section saves only its own keys via PUT /api/settings/{section}. */
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
-  AlertTriangle, ArrowUpRight, Calculator, Database, Globe, HardDrive, Info, KeyRound, LayoutDashboard, Lock, LockOpen, Monitor, Moon,
+  AlertTriangle, ArrowUpRight, Calculator, Database, Fingerprint, Globe, HardDrive, Info, KeyRound, LayoutDashboard, Lock, LockOpen, Monitor, Moon, Plus,
   RotateCcw, Save, ShieldCheck, Sparkles, Sun, Tags,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -15,6 +15,7 @@ import { Badge, Card, CardHeader, Field, Input } from "@/components/ui/core";
 import { Dialog, useConfirm } from "@/components/ui/overlays";
 import { api } from "@/lib/api";
 import { fmtDate, isoDate } from "@/lib/format";
+import { passkeyError, registerPasskey } from "@/lib/passkeys";
 import { useAccountOptions, useInvalidateAll, useSettings } from "@/lib/queries";
 import { useApp, useT, type Lang, type Session, type Theme } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -277,7 +278,7 @@ function timeoutOptions(current: number, t: (en: string, zh: string) => string):
 
 function PrivacySection({ p }: { p: Row }) {
   const t = useT();
-  const { privacy, setPrivacy, session, setLocked } = useApp();
+  const { privacy, setPrivacy, session } = useApp();
   const save = useSaveSection("privacy");
   const [dialog, setDialog] = useState<null | "setup" | "change" | "remove">(null);
   const [mask, setMask] = useState<boolean>(p.mask_account_numbers !== false);
@@ -303,7 +304,7 @@ function PrivacySection({ p }: { p: Row }) {
     setLocking(true);
     try {
       await api.post("/api/lock");
-      setLocked(true);
+      window.location.reload();
     } catch (e: any) {
       toast.error(e?.message || String(e));
     } finally {
@@ -321,13 +322,13 @@ function PrivacySection({ p }: { p: Row }) {
       <SettingRow htmlFor="set-mask" label={t("Mask account numbers", "隐藏账号")} hint={t("Show only the last four digits, like ••1234.", "仅显示后四位，例如 ••1234。")}>
         <Switch id="set-mask" checked={mask} onChange={toggleMask} label={t("Mask account numbers", "隐藏账号")} />
       </SettingRow>
+      <PasskeyRow onLock={lockNow} locking={locking} />
       <SettingRow label={<span className="inline-flex items-center gap-2">{t("App lock", "应用锁")}<Badge tone={lockOn ? "success" : "neutral"}>{lockOn ? t("On", "已开启") : t("Off", "未开启")}</Badge></span>}
         hint={lockOn
           ? t("A password or PIN is required after the app starts and after a period of inactivity.", "应用启动后以及闲置一段时间后，需要输入密码或 PIN。")
-          : t("Optional. Require a password or PIN to open the app on this computer.", "可选。要求输入密码或 PIN 才能在本机打开应用。")}>
+          : t("Optional. Ask for a password or PIN in addition to your passkey.", "可选。除通行密钥外，再要求输入密码或 PIN。")}>
         {lockOn ? (
           <>
-            <Button size="sm" variant="outline" loading={locking} onClick={lockNow}><Lock />{t("Lock now", "立即锁定")}</Button>
             <Button size="sm" variant="outline" onClick={() => setDialog("change")}><KeyRound />{t("Change", "修改密码")}</Button>
             <Button size="sm" variant="danger-outline" onClick={() => setDialog("remove")}><LockOpen />{t("Turn off", "关闭")}</Button>
           </>
@@ -336,16 +337,77 @@ function PrivacySection({ p }: { p: Row }) {
         )}
       </SettingRow>
       <SettingRow label={t("Lock after inactivity", "闲置后锁定")}
-        hint={lockOn ? t("Measured from your last click or key press.", "从最后一次点击或按键开始计时。") : t("Takes effect once the app lock is on.", "开启应用锁后生效。")}>
+        hint={t("You'll need your passkey again. Measured from your last click or key press.", "锁定后需要再次使用通行密钥。从最后一次点击或按键开始计时。")}>
         <Select className="w-[150px]" value={minutes} onChange={changeMinutes} disabled={save.isPending} ariaLabel={t("Lock after inactivity", "闲置后锁定")}
           options={timeoutOptions(Number(p.inactivity_minutes ?? 15), t)} />
       </SettingRow>
       <div className="flex items-start gap-2 py-3 text-xs leading-relaxed text-fg-3">
         <Info className="mt-px size-3.5 shrink-0" />
-        <span>{t("Only a one-way hash of the password is stored, so it can never be shown or recovered. If you forget it, restore a backup to remove the lock.", "仅保存密码的单向哈希值，因此无法显示或找回。如果忘记密码，可通过恢复备份解除锁定。")}</span>
+        <span>{t("Only a one-way hash of the password is stored, so it can never be shown or recovered. If you forget it, you'll need a portable backup and a fresh start (see the README).", "仅保存密码的单向哈希值，因此无法显示或找回。如果忘记密码，需要用便携备份重新开始（见 README）。")}</span>
       </div>
       <LockDialog mode={dialog} minutes={Number(p.inactivity_minutes ?? 15)} onClose={() => setDialog(null)} />
     </Section>
+  );
+}
+
+function PasskeyRow({ onLock, locking }: { onLock: () => void; locking: boolean }) {
+  const t = useT();
+  const { lang } = useApp();
+  const confirm = useConfirm();
+  const [busy, setBusy] = useState(false);
+  const q = useQuery({ queryKey: ["passkeys"], queryFn: () => api.get<{ id: string; name?: string; created_at: number; last_used_at: number | null }[]>("/api/auth/passkeys") });
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
+  const list = q.data || [];
+  const day = (s: number) => fmtDate(isoDate(new Date(s * 1000)), lang);
+  const run = async (fn: () => Promise<unknown>, done: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      toast.success(done);
+      await q.refetch();
+    } catch (e) {
+      toast.error(passkeyError(e, t));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const rename = async () => {
+    if (!editing) return;
+    await run(() => api.patch(`/api/auth/passkeys/${encodeURIComponent(editing.id)}`, { name: editing.name }), t("Passkey renamed", "通行密钥已重命名"));
+    setEditing(null);
+  };
+  const remove = async (id: string) => {
+    if (await confirm({ title: t("Remove this passkey?", "移除此通行密钥？"), body: t("It will no longer open the app. Other open tabs will be signed out.", "它将无法再打开应用，其他已打开的标签页会退出登录。"), confirmLabel: t("Remove", "移除"), danger: true }))
+      await run(() => api.del(`/api/auth/passkeys/${encodeURIComponent(id)}`), t("Passkey removed", "通行密钥已移除"));
+  };
+  return (
+    <>
+      <SettingRow label={t("Passkeys", "通行密钥")}
+        hint={t("Required to open the app. Add a second one, such as your phone, in case you lose the first. You'll confirm with it again for exports, restores, deletions and security changes.", "打开应用时必须使用。建议再添加一个（例如手机），以防第一个丢失。导出、恢复、删除和更改安全设置时需要再次验证。")}>
+        <Button size="sm" variant="outline" loading={locking} onClick={onLock}><Lock />{t("Lock now", "立即锁定")}</Button>
+        <Button size="sm" variant="outline" loading={busy} onClick={() => run(registerPasskey, t("Passkey added", "通行密钥已添加"))}><Plus />{t("Add passkey", "添加通行密钥")}</Button>
+      </SettingRow>
+      {q.error ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : (
+        <ul className="space-y-1.5 py-3">
+          {list.map((c) => (
+            <li key={c.id} className="flex items-center gap-2 text-[13px] text-fg-2">
+              <Fingerprint className="size-4 shrink-0 text-fg-3" />
+              {editing?.id === c.id ? (
+                <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void rename(); }}>
+                  <Input autoFocus maxLength={60} className="h-7 w-[220px]" value={editing.name} aria-label={t("Passkey name", "通行密钥名称")}
+                    onChange={(e) => setEditing({ id: c.id, name: e.target.value })} onKeyDown={(e) => e.key === "Escape" && setEditing(null)} />
+                  <Button size="xs" type="submit" variant="outline" disabled={busy || !editing.name.trim()}>{t("Save", "保存")}</Button>
+                </form>
+              ) : (
+                <button type="button" className="font-medium text-fg hover:underline" title={t("Rename", "重命名")} onClick={() => setEditing({ id: c.id, name: c.name || "" })}>{c.name || t("Passkey", "通行密钥")}</button>
+              )}
+              <span className="text-fg-3">{t(`Added ${day(c.created_at)}`, `添加于 ${day(c.created_at)}`)}{c.last_used_at ? t(` · last used ${day(c.last_used_at)}`, ` · 上次使用 ${day(c.last_used_at)}`) : ""}</span>
+              {list.length > 1 && <Button size="xs" variant="ghost" className="ml-auto" disabled={busy} onClick={() => remove(c.id)}>{t("Remove", "移除")}</Button>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 
@@ -403,7 +465,7 @@ function LockDialog({ mode, minutes, onClose }: { mode: null | "setup" | "change
 
   const title = mode === "remove" ? t("Turn off app lock", "关闭应用锁") : mode === "change" ? t("Change app lock password", "修改应用锁密码") : t("Set up app lock", "设置应用锁");
   const desc = mode === "remove"
-    ? t("Anyone using this Windows account will be able to open the app without a password.", "使用此 Windows 账户的任何人都可以无需密码打开应用。")
+    ? t("The app will open with a passkey alone.", "仅凭通行密钥即可打开应用。")
     : t("Use at least 6 characters. A 6-digit PIN works too.", "至少 6 个字符，也可以使用 6 位数字 PIN。");
   return (
     <Dialog open={!!mode} onOpenChange={(o) => !o && !busy && onClose()} size="sm" title={title} description={desc}
@@ -433,7 +495,7 @@ function LockDialog({ mode, minutes, onClose }: { mode: null | "setup" | "change
             </Field>
             <p className="flex items-start gap-2 rounded-md bg-surface-2 px-3 py-2 text-xs leading-relaxed text-fg-2">
               <AlertTriangle className="mt-px size-3.5 shrink-0 text-warning" />
-              {t("It can't be recovered. Without it, the only way back in is restoring a backup.", "密码无法找回。忘记后唯一的办法是恢复备份。")}
+              {t("It can't be recovered. Without it, the only way back in is a fresh start with a portable backup.", "密码无法找回。忘记后唯一的办法是用便携备份重新开始。")}
             </p>
           </>
         )}

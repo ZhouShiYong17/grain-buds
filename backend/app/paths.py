@@ -16,6 +16,9 @@ from pathlib import Path
 APP_NAME = "FinanceManager"
 APP_DISPLAY_NAME = "Finance Manager"
 APP_VERSION = "1.0.0"
+# The browser address. Passkeys belong to a host name, and every local web app shares plain "localhost", so the app uses
+# its own name under it. Browsers resolve *.localhost to this computer without any DNS or hosts entry.
+APP_HOST = "grainbuds.localhost"
 
 ENVIRONMENTS = ("personal", "demo")
 

@@ -24,6 +24,7 @@ dependencies = [
     "python-dateutil>=2.9",
     "rapidfuzz>=3.10",
     "sqlcipher3-wheels>=0.5.4",
+    "webauthn>=2.5",
 ]
 
 [dependency-groups]

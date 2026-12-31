@@ -8,7 +8,7 @@ export type Theme = "light" | "dark" | "system";
 export type Preset = "this_month" | "last_month" | "last_3" | "last_6" | "ytd" | "last_12" | "this_year" | "last_year" | "custom";
 
 export interface Session {
-  token: string;
+  authenticated: true;
   locked: boolean;
   environment: "personal" | "demo";
   demo: boolean;
@@ -18,6 +18,12 @@ export interface Session {
   theme: Theme;
   lock_configured: boolean;
   privacy: Record<string, unknown>;
+}
+
+/** What /api/session returns before a passkey sign-in. */
+export interface SignedOut {
+  authenticated: false;
+  passkey_registered: boolean;
 }
 
 export interface Filters {

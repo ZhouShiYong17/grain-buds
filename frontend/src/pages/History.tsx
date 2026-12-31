@@ -4,7 +4,7 @@ import {
   AlertTriangle, ArrowRight, Check, CheckCircle2, ChevronLeft, ChevronRight, CircleDashed, Download, Ellipsis, ExternalLink, FileSpreadsheet,
   FileText, FileWarning, Files, Image as ImageIcon, KeyRound, Landmark, ListChecks, RefreshCw, Rows3, Scale, Trash2, Upload, XCircle,
 } from "lucide-react";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { EmptyState, ErrorState, KpiCard, LoadingBlock, Money, PageHeader } from "@/components/common";
@@ -891,6 +891,23 @@ function Pages({ d }: { d: StatementDetail }) {
   const info = d.pages.find((p) => p.page === page);
   const idx = nums.indexOf(page);
   const go = (p: number) => { setPage(p); setState("loading"); };
+  // Fetched rather than linked: the browser can't attach the session token to an <img> or <a> request.
+  const [src, setSrc] = useState<string | null>(null);
+  const wanted = canPreview && nums.length > 0;
+  useEffect(() => {
+    if (!wanted) return;
+    let url: string | null = null;
+    let stale = false;
+    api.get<Blob>(`/api/statements/${d.id}/pages/${page}.png`).then(
+      (b) => { if (!stale) setSrc((url = URL.createObjectURL(b))); },
+      () => { if (!stale) setState("error"); },
+    );
+    return () => {
+      stale = true;
+      setSrc(null);
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [wanted, d.id, page]);
 
   return (
     <div className="space-y-3">
@@ -922,14 +939,16 @@ function Pages({ d }: { d: StatementDetail }) {
             {state === "loading" && <Skeleton className="absolute inset-0 rounded-none" />}
             {state === "error" ? (
               <EmptyState compact icon={<CircleDashed />} title={t("This page couldn't be rendered", "无法渲染此页面")} body={t("The original may be damaged or no longer readable.", "原始文件可能已损坏或无法读取。")} />
-            ) : (
-              <img key={page} src={`/api/statements/${d.id}/pages/${page}.png`} alt={t(`Original statement, page ${page}`, `原始账单第 ${page} 页`)}
+            ) : src && (
+              <img key={page} src={src} alt={t(`Original statement, page ${page}`, `原始账单第 ${page} 页`)}
                 className={cn("w-full sensitive", state !== "ok" && "opacity-0")} onLoad={() => setState("ok")} onError={() => setState("error")} />
             )}
           </div>
-          <a className="inline-flex items-center gap-1 text-[12px] text-primary hover:underline" href={`/api/statements/${d.id}/pages/${page}.png`} target="_blank" rel="noreferrer">
-            {t("Open page image in a new tab", "在新标签页打开页面图片")}<ArrowRight className="size-3" />
-          </a>
+          {src && (
+            <a className="inline-flex items-center gap-1 text-[12px] text-primary hover:underline" href={src} target="_blank" rel="noreferrer">
+              {t("Open page image in a new tab", "在新标签页打开页面图片")}<ArrowRight className="size-3" />
+            </a>
+          )}
         </>
       )}
     </div>

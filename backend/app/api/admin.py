@@ -284,10 +284,8 @@ def data_quality(s: Session = Depends(get_session)):
 
 @router.post("/data/export")
 def export_data():
-    p = B.export_all_csv(db.get_env())
-    data = p.read_bytes()
-    p.unlink(missing_ok=True)
-    return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{p.name}"'})
+    name, data = B.export_all_csv(db.get_env())
+    return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.post("/data/rebuild")
